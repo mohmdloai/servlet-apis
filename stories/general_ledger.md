@@ -203,6 +203,7 @@ new provider cannot land in Java without landing in SQL.
 | INVOICE / ISSUED | `issued_at` | DR 1100 grand · CR 4000 subtotal · DR 4050 discount · CR 4100 shipping · CR 2200 tax |
 | INVOICE / VOIDED | `voided_at` | the mirror of ISSUED |
 | RECEIPT / RECEIVED (VERIFIED CREDIT `payment_transaction`) | `occurred_at` | DR cash-by-rail · CR 2100 |
+| RECEIPT / REVERSED (VERIFIED DEBIT `payment_transaction` no `refund` row owns — a gateway-side refund / void) | `occurred_at` | DR 2100 · CR cash-by-rail |
 | ALLOCATION / APPLIED | `created_at` | DR 2100 · CR 1100 |
 | CREDIT_NOTE / ISSUED | `issued_at` | DR 4200 subtotal · DR 2200 tax · CR 4050 discount · CR 1100 total |
 | CREDIT_NOTE / VOIDED | `updated_at` | the mirror of ISSUED |

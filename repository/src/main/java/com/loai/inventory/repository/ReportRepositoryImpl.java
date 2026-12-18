@@ -8,6 +8,7 @@ import static com.loai.inventory.repository.generated.Tables.SALES_INVOICE;
 import static com.loai.inventory.repository.generated.Tables.SALES_ORDER;
 import static com.loai.inventory.repository.generated.Tables.SALES_ORDER_LINE;
 
+import com.loai.inventory.domain.model.Refund;
 import com.loai.inventory.domain.model.report.AgingBand;
 import com.loai.inventory.domain.model.report.InventoryValuation;
 import com.loai.inventory.domain.model.report.ProfitTotals;
@@ -76,13 +77,15 @@ public final class ReportRepositoryImpl implements ReportRepository {
                 .eq(orgId)
                 .and(SALES_INVOICE.STATUS.in(InvoiceStatus.ISSUED, InvoiceStatus.PAID))
                 .and(window(SALES_INVOICE.ISSUED_AT, from, to)));
+    // collected = tender − change, in the tender's own bucket: a 200 note on a 150 sale is 150.
     Map<OffsetDateTime, BigDecimal> collected =
         sumByPeriod(
             bucket,
             PAYMENT.RECEIVED_AT,
-            PAYMENT.AMOUNT,
+            PAYMENT.AMOUNT.minus(changeGivenFrom(orgId)),
             PAYMENT,
             PAYMENT.ORG_ID.eq(orgId).and(window(PAYMENT.RECEIVED_AT, from, to)));
+    // refunded = money given back on a sale; change is neither a sale nor a refund of one.
     Map<OffsetDateTime, BigDecimal> refunded =
         sumByPeriod(
             bucket,
@@ -93,6 +96,7 @@ public final class ReportRepositoryImpl implements ReportRepository {
                 .ORG_ID
                 .eq(orgId)
                 .and(REFUND.STATUS.eq(RefundStatus.EXECUTED))
+                .and(NOT_COUNTER_CHANGE)
                 .and(window(REFUND.EXECUTED_AT, from, to)));
 
     // Sparse union: a bucket present in ANY of the three columns is a row; missing columns are 0.
@@ -423,6 +427,32 @@ public final class ReportRepositoryImpl implements ReportRepository {
   }
 
   // shared helpers
+
+  /**
+   * The counter-change hand-back (RefundService.createExecutedChangeInTx), as the drawer reads it.
+   */
+  private static final Condition IS_COUNTER_CHANGE =
+      REFUND.CREDIT_NOTE_ID.isNull().and(REFUND.NOTES.eq(Refund.COUNTER_CHANGE_NOTE));
+
+  /** Its complement, NULL-safe: most refunds carry no note at all. */
+  private static final Condition NOT_COUNTER_CHANGE =
+      REFUND.CREDIT_NOTE_ID.isNotNull().or(REFUND.NOTES.isDistinctFrom(Refund.COUNTER_CHANGE_NOTE));
+
+  /** Σ change handed back out of one payment (correlated on {@code PAYMENT.ID}); 0 when none. */
+  private static Field<BigDecimal> changeGivenFrom(UUID orgId) {
+    return DSL.coalesce(
+        DSL.field(
+            DSL.select(DSL.sum(REFUND.AMOUNT))
+                .from(REFUND)
+                .where(
+                    REFUND
+                        .ORG_ID
+                        .eq(orgId)
+                        .and(REFUND.PAYMENT_ID.eq(PAYMENT.ID))
+                        .and(REFUND.STATUS.eq(RefundStatus.EXECUTED))
+                        .and(IS_COUNTER_CHANGE))),
+        BigDecimal.ZERO);
+  }
 
   /** {@code date_trunc(bucket, ts, 'UTC')} — deterministic UTC bucket edges (Postgres 14+). */
   private static Field<OffsetDateTime> truncField(String bucket, Field<OffsetDateTime> ts) {

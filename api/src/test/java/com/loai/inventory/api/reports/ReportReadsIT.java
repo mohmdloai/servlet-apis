@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.loai.inventory.common.exception.ValidationException;
+import com.loai.inventory.domain.model.Refund;
 import com.loai.inventory.domain.model.report.AgingBand;
 import com.loai.inventory.domain.model.report.InventoryValuation;
 import com.loai.inventory.domain.model.report.ProfitTotals;
@@ -156,6 +157,32 @@ class ReportReadsIT {
     assertEquals(0, new BigDecimal("300.00").compareTo(r.totalInvoiced()));
     assertEquals(0, new BigDecimal("260.00").compareTo(r.totalCollected()));
     assertEquals(0, new BigDecimal("20.00").compareTo(r.totalRefunded()));
+  }
+
+  /**
+   * A 150 sale paid with a 200 note: the drawer kept 150 and refunded nobody. The change comes off
+   * {@code collected} in the tender's bucket and never counts as {@code refunded}; a real refund on
+   * the same day still does.
+   */
+  @Test
+  void revenue_counterChangeComesOffCollected_andIsNeverARefund() {
+    UUID org = createOrg("acme");
+    UUID tender = payment(org, "200.00", D1);
+    // Handed back a bucket later on purpose: it still nets the tender's own bucket.
+    refundOf(org, tender, "50.00", D2, Refund.COUNTER_CHANGE_NOTE);
+    payment(org, "80.00", D2);
+    refund(org, RefundStatus.EXECUTED, "20.00", D2);
+    // A direct refund under any other note is a refund.
+    refundOf(org, payment(org, "40.00", D3), "10.00", D3, "overpaid transfer");
+
+    RevenueReport r = reports.revenue(org, FROM, TO, "day");
+    List<RevenuePoint> s = r.series();
+    assertEquals(3, s.size());
+    assertPoint(s.get(0), day(1), "0.00", "150.00", "0.00");
+    assertPoint(s.get(1), day(2), "0.00", "80.00", "20.00");
+    assertPoint(s.get(2), day(3), "0.00", "40.00", "10.00");
+    assertEquals(0, new BigDecimal("270.00").compareTo(r.totalCollected()));
+    assertEquals(0, new BigDecimal("30.00").compareTo(r.totalRefunded()));
   }
 
   @Test
@@ -677,6 +704,20 @@ class ReportReadsIT {
         .set(REFUND.STATUS, status)
         .set(REFUND.METHOD, PaymentProvider.instapay_manual)
         .set(REFUND.EXECUTED_AT, executedAt)
+        .execute();
+  }
+
+  private void refundOf(
+      UUID org, UUID paymentId, String amount, OffsetDateTime executedAt, String notes) {
+    dsl.insertInto(REFUND)
+        .set(REFUND.ID, UUID.randomUUID())
+        .set(REFUND.ORG_ID, org)
+        .set(REFUND.PAYMENT_ID, paymentId)
+        .set(REFUND.AMOUNT, new BigDecimal(amount))
+        .set(REFUND.STATUS, RefundStatus.EXECUTED)
+        .set(REFUND.METHOD, PaymentProvider.cash)
+        .set(REFUND.EXECUTED_AT, executedAt)
+        .set(REFUND.NOTES, notes)
         .execute();
   }
 

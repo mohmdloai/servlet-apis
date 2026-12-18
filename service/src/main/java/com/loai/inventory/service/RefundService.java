@@ -460,7 +460,7 @@ public final class RefundService {
             amount,
             payment.getCurrency(),
             PaymentProvider.CASH,
-            "counter change",
+            Refund.COUNTER_CHANGE_NOTE,
             now);
     refundRepoFactory.create(txDsl).insert(refund);
 

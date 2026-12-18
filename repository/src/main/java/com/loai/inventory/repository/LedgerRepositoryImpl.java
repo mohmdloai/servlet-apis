@@ -273,6 +273,23 @@ public final class LedgerRepositoryImpl implements LedgerRepository {
                   + CASH_ACCOUNT_BY_PROVIDER.formatted("s.method")
                   + " AS cr_code",
               "(1, 'DR', n.dr_code, n.amount), (2, 'CR', n.cr_code, n.amount)"),
+          // Money the gateway sent back on its own side (a Paymob refund / void): a VERIFIED DEBIT
+          // no refund row owns. The rail gives it up; the deposit it came from is no longer owed.
+          // A DEBIT a refund executed is that refund's entry above, never this one.
+          new Template(
+              "RECEIPT",
+              "REVERSED",
+              "payment_transaction s",
+              "",
+              "s.direction = 'DEBIT' AND s.verification_status = 'VERIFIED' AND NOT EXISTS (SELECT"
+                  + " 1 FROM refund r WHERE r.payment_transaction_id = s.id)",
+              "s.provider::text IN " + KNOWN_PROVIDERS,
+              "UNKNOWN_RAIL",
+              "s.occurred_at AS posted_at, s.provider::text || ' reversal ' || s.provider_ref AS"
+                  + " memo, s.amount, "
+                  + CASH_ACCOUNT_BY_PROVIDER.formatted("s.provider")
+                  + " AS cash_code",
+              "(1, 'DR', '2100', n.amount), (2, 'CR', n.cash_code, n.amount)"),
           // Stock value moved: a sale expenses it, a return / failed-fulfillment restock brings it
           // back, a restock adds it against the unbilled supplier, a count or adjustment writes
           // shrinkage (down) or a found gain (up). Uncosted rows are skipped and counted.

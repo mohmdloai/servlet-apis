@@ -101,8 +101,8 @@ Three independent per-bucket sums over the three money ledgers, merged on `perio
 | column | source | timestamp key | predicate |
 |---|---|---|---|
 | `invoiced` | `SUM(sales_invoice.grand_total)` | `issued_at` | `status IN (ISSUED, PAID)` — VOID excluded, DRAFT has no `issued_at` |
-| `collected` | `SUM(payment.amount)` | `received_at` | all payments — money that actually arrived; a later REFUNDED status does **not** retro-remove it (the outflow shows in `refunded`) |
-| `refunded` | `SUM(refund.amount)` | `executed_at` | `status = EXECUTED` only — PENDING refunds haven't moved money (two-step lifecycle, `refund.md`) |
+| `collected` | `SUM(payment.amount − counter change handed back from it)` | `received_at` | all payments — money that actually arrived; a later REFUNDED status does **not** retro-remove it (the outflow shows in `refunded`). Counter change is the one exception: a 200 note on a 150 sale collected 150 (`collected_net_of_change_and_gateway_reversals.md`) |
+| `refunded` | `SUM(refund.amount)` | `executed_at` | `status = EXECUTED` only — PENDING refunds haven't moved money (two-step lifecycle, `refund.md`); the counter-change hand-back (`credit_note_id IS NULL AND notes = 'counter change'`) is **not** a refund and is excluded |
 
 Response:
 
