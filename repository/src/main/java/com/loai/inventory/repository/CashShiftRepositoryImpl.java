@@ -8,6 +8,7 @@ import static com.loai.inventory.repository.generated.Tables.REFUND;
 import static com.loai.inventory.repository.generated.Tables.SALES_ORDER;
 
 import com.loai.inventory.domain.model.CashShift;
+import com.loai.inventory.domain.model.Refund;
 import com.loai.inventory.domain.repository.CashShiftRepository;
 import com.loai.inventory.repository.generated.enums.CashMovementKind;
 import com.loai.inventory.repository.generated.enums.PaymentDirection;
@@ -25,7 +26,7 @@ import org.jooq.impl.DSL;
 public final class CashShiftRepositoryImpl implements CashShiftRepository {
 
   /** The change hand-back is a refund with no note and this marker (RefundService). */
-  private static final String COUNTER_CHANGE_NOTE = "counter change";
+  private static final String COUNTER_CHANGE_NOTE = Refund.COUNTER_CHANGE_NOTE;
 
   private final DSLContext dsl;
 

@@ -24,6 +24,12 @@ import java.util.UUID;
  */
 public final class Refund {
 
+  /**
+   * {@code notes} on the change handed back at the counter. Change is not a refund of a sale: the
+   * drawer count and {@code /reports/revenue} both tell the two apart by this marker.
+   */
+  public static final String COUNTER_CHANGE_NOTE = "counter change";
+
   private static final int MONEY_SCALE = 2;
   private static final RoundingMode MONEY_ROUNDING = RoundingMode.HALF_EVEN;
 
