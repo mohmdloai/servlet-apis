@@ -555,6 +555,59 @@ class GeneralLedgerIT {
     assertMoney("20.00", trialBalance(org).get(LedgerChart.BANK).closing());
   }
 
+  // The gateway's own reversals
+
+  /**
+   * A card payment of 100 the gateway partly refunded (40) on its side: the webhook writes a
+   * VERIFIED DEBIT and reduces the payment, and no refund row exists. The reversal is an entry —
+   * the processor holds 60, 60 is still owed to the customer — and the deposits check agrees.
+   */
+  @Test
+  void gatewayReversal_postsAgainstTheRailAndTheDeposit() {
+    UUID org = createOrg("acme");
+    UUID customer = createCustomer(org);
+    cardReceipt(org, customer, "100.00", "60.00");
+    gatewayDebit(org, "40.00");
+
+    PostingSummary posted = ledger.catchUp(org);
+    assertEquals(1, posted.inserted().get("RECEIPT/RECEIVED"));
+    assertEquals(1, posted.inserted().get("RECEIPT/REVERSED"));
+    assertEquals(0, posted.inserted().get("REFUND/EXECUTED"));
+
+    Map<String, TrialBalanceRow> tb = trialBalance(org);
+    assertMoney("60.00", tb.get(LedgerChart.cashAccountFor(PaymentProvider.PAYMOB_CARD)).closing());
+    assertMoney("60.00", tb.get(LedgerChart.CUSTOMER_DEPOSITS).closing());
+    assertBalanced(tb);
+    LedgerHealth health = ledger.health(org);
+    assertTrue(health.ok(), "health: " + health);
+
+    assertEquals(0, ledger.catchUp(org).inserted().get("RECEIPT/REVERSED"), "posted once");
+  }
+
+  /**
+   * The gateway took 40 back on a receipt with no payment to reduce (the webhook records the DEBIT
+   * only; a human matches it). The money is off the rail in the books, and the deposits check says
+   * the app and the ledger disagree until someone does.
+   */
+  @Test
+  void gatewayReversalNothingAbsorbed_stillPosts_andTheDepositsCheckSaysSo() {
+    UUID org = createOrg("acme");
+    cardCredit(org, "100.00");
+    gatewayDebit(org, "40.00");
+
+    ledger.catchUp(org);
+    Map<String, TrialBalanceRow> tb = trialBalance(org);
+    assertMoney("60.00", tb.get(LedgerChart.cashAccountFor(PaymentProvider.PAYMOB_CARD)).closing());
+    assertBalanced(tb);
+    LedgerHealth.Check deposits =
+        ledger.health(org).checks().stream()
+            .filter(c -> c.name().equals("customer_deposits"))
+            .findFirst()
+            .orElseThrow();
+    assertMoney("60.00", deposits.ledger());
+    assertMoney("100.00", deposits.source());
+  }
+
   @Test
   void orgsAreIsolated() {
     UUID a = createOrg("a");
@@ -763,6 +816,55 @@ class GeneralLedgerIT {
         .set(PAYMENT.RECEIVED_AT, now().minusHours(2))
         .execute();
     return orderId;
+  }
+
+  /** A VERIFIED card CREDIT and its payment, {@code unallocated} being what is left on it. */
+  private void cardReceipt(UUID org, UUID customer, String amount, String unallocated) {
+    UUID txnId = cardCredit(org, amount);
+    dsl.insertInto(PAYMENT)
+        .set(PAYMENT.ID, UUID.randomUUID())
+        .set(PAYMENT.ORG_ID, org)
+        .set(PAYMENT.CUSTOMER_ID, customer)
+        .set(PAYMENT.PAYMENT_TRANSACTION_ID, txnId)
+        .set(PAYMENT.AMOUNT, new BigDecimal(amount))
+        .set(PAYMENT.UNALLOCATED_AMOUNT, new BigDecimal(unallocated))
+        .set(PAYMENT.STATUS, com.loai.inventory.repository.generated.enums.PaymentStatus.RECEIVED)
+        .set(PAYMENT.RECEIVED_AT, now().minusHours(2))
+        .execute();
+  }
+
+  /** A VERIFIED card CREDIT on its own — an orphan receipt until a payment binds it. */
+  private UUID cardCredit(UUID org, String amount) {
+    UUID txnId = UUID.randomUUID();
+    dsl.insertInto(PAYMENT_TRANSACTION)
+        .set(PAYMENT_TRANSACTION.ID, txnId)
+        .set(
+            PAYMENT_TRANSACTION.PROVIDER,
+            com.loai.inventory.repository.generated.enums.PaymentProvider.paymob_card)
+        .set(PAYMENT_TRANSACTION.ORG_ID, org)
+        .set(PAYMENT_TRANSACTION.PROVIDER_REF, "PMB-" + seq.getAndIncrement())
+        .set(PAYMENT_TRANSACTION.DIRECTION, PaymentDirection.CREDIT)
+        .set(PAYMENT_TRANSACTION.AMOUNT, new BigDecimal(amount))
+        .set(PAYMENT_TRANSACTION.VERIFICATION_STATUS, PaymentVerificationStatus.VERIFIED)
+        .set(PAYMENT_TRANSACTION.OCCURRED_AT, now().minusHours(2))
+        .execute();
+    return txnId;
+  }
+
+  /** What PaymobWebhookService.recordReversal writes: a VERIFIED DEBIT no refund row owns. */
+  private void gatewayDebit(UUID org, String amount) {
+    dsl.insertInto(PAYMENT_TRANSACTION)
+        .set(PAYMENT_TRANSACTION.ID, UUID.randomUUID())
+        .set(
+            PAYMENT_TRANSACTION.PROVIDER,
+            com.loai.inventory.repository.generated.enums.PaymentProvider.paymob_card)
+        .set(PAYMENT_TRANSACTION.ORG_ID, org)
+        .set(PAYMENT_TRANSACTION.PROVIDER_REF, "PMB-" + seq.getAndIncrement())
+        .set(PAYMENT_TRANSACTION.DIRECTION, PaymentDirection.DEBIT)
+        .set(PAYMENT_TRANSACTION.AMOUNT, new BigDecimal(amount))
+        .set(PAYMENT_TRANSACTION.VERIFICATION_STATUS, PaymentVerificationStatus.VERIFIED)
+        .set(PAYMENT_TRANSACTION.OCCURRED_AT, now().minusHours(1))
+        .execute();
   }
 
   private UUID seedUnpaidOnlineOrder(
